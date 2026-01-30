@@ -1,0 +1,4 @@
+# cmd | window_class | position
+ghostty -e btop | com.mitchellh.ghostty | left
+brave --new-window | brave-browser | 50% 0% 50% 40%
+ghostty | com.mitchellh.ghostty | 50% 40% 50% 60%

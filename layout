@@ -1,0 +1,98 @@
+#!/bin/bash
+
+PRESET_DIR="$(dirname "$0")/presets"
+TERMINAL="${TERMINAL:-ghostty}"
+
+# Screen dimensions (logical, after scaling)
+read W H < <(kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep "Geometry" | grep -oP '\d+x\d+$' | head -1 | tr 'x' ' ')
+W2=$((W/2)) H2=$((H/2))
+
+# Position keywords → x y w h
+get_geometry() {
+    case "$1" in
+        left)         echo "0 0 $W2 $H" ;;
+        right)        echo "$W2 0 $W2 $H" ;;
+        top)          echo "0 0 $W $H2" ;;
+        bottom)       echo "0 $H2 $W $H2" ;;
+        top-left)     echo "0 0 $W2 $H2" ;;
+        top-right)    echo "$W2 0 $W2 $H2" ;;
+        bottom-left)  echo "0 $H2 $W2 $H2" ;;
+        bottom-right) echo "$W2 $H2 $W2 $H2" ;;
+        full)         echo "0 0 $W $H" ;;
+        *)
+            if [[ "$1" =~ % ]]; then
+                local px py pw ph
+                read px py pw ph <<< "$1"
+                px=$((W * ${px%\%} / 100))
+                py=$((H * ${py%\%} / 100))
+                pw=$((W * ${pw%\%} / 100))
+                ph=$((H * ${ph%\%} / 100))
+                echo "$px $py $pw $ph"
+            else
+                echo "$1"
+            fi
+            ;;
+    esac
+}
+
+# Map app command to window class
+get_class() {
+    case "$1" in
+        *ghostty*) echo "com.mitchellh.ghostty" ;;
+        *brave*)   echo "brave-browser" ;;
+        *firefox*) echo "firefox" ;;
+        *code*)    echo "code" ;;
+        *)         echo "$1" ;;
+    esac
+}
+
+# Get window count for a class
+window_count() {
+    kdotool search --class "$1" 2>/dev/null | wc -l
+}
+
+# Position newest window of class (last in stack after launch)
+position_newest() {
+    local class="$1" x="$2" y="$3" w="$4" h="$5"
+    local count=$(window_count "$class")
+    # %N where N = count (1-indexed, so count = last window)
+    [[ $count -eq 0 ]] && return 1
+    kdotool search --class "$class" windowmove %$count $x $y windowsize %$count $w $h 2>/dev/null
+}
+
+launch_pos() {
+    local cmd="$1" class="$2" x="$3" y="$4" w="$5" h="$6"
+    local before=$(window_count "$class")
+
+    # Launch app
+    $cmd &>/dev/null &
+
+    # Wait for new window
+    for _ in {1..30}; do
+        local after=$(window_count "$class")
+        [[ $after -gt $before ]] && break
+        sleep 0.1
+    done
+    sleep 0.2
+
+    position_newest "$class" "$x" "$y" "$w" "$h"
+}
+
+# Load preset
+preset="$PRESET_DIR/$1"
+if [[ ! -f "$preset" ]]; then
+    echo "Preset not found: $1"
+    echo "Available: $(ls "$PRESET_DIR" 2>/dev/null | tr '\n' ' ')"
+    exit 1
+fi
+
+# Parse: cmd | class | position
+while IFS='|' read -r cmd class pos; do
+    [[ -z "$cmd" || "$cmd" =~ ^# ]] && continue
+    cmd=$(echo "$cmd" | xargs)
+    class=$(echo "$class" | xargs)
+    pos=$(echo "$pos" | xargs)
+    cmd="${cmd//\$TERMINAL/$TERMINAL}"
+    read -r x y w h <<< "$(get_geometry "$pos")"
+    launch_pos "$cmd" "$class" "$x" "$y" "$w" "$h"
+done < "$preset"
